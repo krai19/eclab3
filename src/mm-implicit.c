@@ -50,24 +50,6 @@ static bool is_allocated(block_t *block) {
     return block->header & 1;
 }
 
-/**
- * Finds the first free block in the heap with at least the given size.
- * If no block is large enough, returns NULL.
- */
-static block_t *find_fit(size_t size) {
-    // Traverse the blocks in the heap using the implicit list
-    for (
-        block_t *curr = mm_heap_first;
-        mm_heap_last != NULL && curr <= mm_heap_last;
-        curr = (void *) curr + get_size(curr)
-    ) {
-        // If the block is free and large enough for the allocation, return it
-        if (!is_allocated(curr) && get_size(curr) >= size) {
-            return curr;
-        }
-    }
-    return NULL;
-}
 
 /** Gets the header corresponding to a given payload pointer */
 static block_t *block_from_payload(void *ptr) {
@@ -113,40 +95,40 @@ static void place(block_t *block, size_t size) {
  * mm_malloc - Allocates a block with the given size
  */
 void *mm_malloc(size_t size) {
+    if (size == 0) return NULL;
     size = round_up(sizeof(block_t) + size, ALIGNMENT);
     
     block_t *temp = mm_heap_first;
-    while (mm_heap_last != NULL && temp <= mm_heap_last){
-        size_t curr_size = get_size(temp);
-        
-        if (!is_allocated(temp)) {
-            if (temp < mm_heap_last) {
-                block_t *next = (block_t *)((void *)temp + curr_size);
-                if (!is_allocated(next)) {
-                    set_header(temp, curr_size + get_size(next), false);
-                    if (next == mm_heap_last) {
-                        mm_heap_last = temp;
-                    }
-                    continue; 
-                }
+    while (mm_heap_last != NULL && temp <= mm_heap_last) {
+    if (!is_allocated(temp)) {
+        // Nested loop: "Keep eating the next block as long as it's free"
+        while (temp < mm_heap_last) {
+            block_t *next = (block_t *)((void *)temp + get_size(temp));
+            if (is_allocated(next)) {
+                break; // Stop eating; the next neighbor is busy
             }
 
-            if (get_size(temp) >= size){
-                place(temp,size);
-                return temp->payload;
+            // Merge logic
+            set_header(temp, get_size(temp) + get_size(next), false);
+            if (next == mm_heap_last) {
+                mm_heap_last = temp;
             }
+            // Note: No continue needed; the inner while just loops again
         }
-        temp = (void *)temp + get_size(temp);
+
+        // Now check if the newly expanded block fits
+        if (get_size(temp) >= size) {
+            place(temp, size);
+            return temp->payload;
+        }
+    }
+    // Move to the next block only after we've merged everything possible
+    temp = (void *)temp + get_size(temp);
     }
 
     block_t *block = mem_sbrk(size);
-    if (block != NULL) {
-        place(block,size);
-        return block->payload;
-    }
 
     // Otherwise, a new block needs to be allocated at the end of the heap
-    block = mem_sbrk(size);
     if (block == (void *) -1) {
         return NULL;
     }
@@ -155,6 +137,7 @@ void *mm_malloc(size_t size) {
     if (mm_heap_first == NULL) {
         mm_heap_first = block;
     }
+
     mm_heap_last = block;
 
     // Initialize the block with the allocated size
