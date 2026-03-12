@@ -91,17 +91,57 @@ bool mm_init(void) {
     return true;
 }
 
+static void place(block_t *block, size_t size) {
+    size_t total_size = get_size(block);
+    size_t remainder = total_size - size;
+
+    if (remainder >= ALIGNMENT) {
+        set_header(block, size, true);
+
+        block_t *next_block = (block_t *)((void *)block + size);
+        set_header(next_block, remainder, false);
+
+        if (block == mm_heap_last) {
+            mm_heap_last = next_block;
+        }
+    } else {
+        set_header(block, total_size, true);
+    }
+}
+
 /**
  * mm_malloc - Allocates a block with the given size
  */
 void *mm_malloc(size_t size) {
-    // The block must have enough space for a header and be 16-byte aligned
     size = round_up(sizeof(block_t) + size, ALIGNMENT);
+    
+    block_t *temp = mm_heap_first;
+    while (mm_heap_last != NULL && temp <= mm_heap_last){
+        size_t curr_size = get_size(temp);
+        
+        if (!is_allocated(temp)) {
+            if (temp < mm_heap_last) {
+                block_t *next = (block_t *)((void *)temp + curr_size);
+                if (!is_allocated(next)) {
+                    set_header(temp, curr_size + get_size(next), false);
+                    if (next == mm_heap_last) {
+                        mm_heap_last = temp;
+                    }
+                    continue; 
+                }
+            }
 
-    // If there is a large enough free block, use it
-    block_t *block = find_fit(size);
+            if (get_size(temp) >= size){
+                place(temp,size);
+                return temp->payload;
+            }
+        }
+        temp = (void *)temp + get_size(temp);
+    }
+
+    block_t *block = mem_sbrk(size);
     if (block != NULL) {
-        set_header(block, get_size(block), true);
+        place(block,size);
         return block->payload;
     }
 
@@ -157,10 +197,9 @@ void *mm_realloc(void *old_ptr, size_t size) {
         return NULL;
     }
 
-
-    if (old_ptr != NULL){
-        memcpy(new_ptr, old_ptr, size);
-    }
+    block_t *old_block = block_from_payload(old_ptr);
+    size_t old_size = get_size(old_block) - sizeof(block_t);
+    size_t copy_size = (size < old_size) ? size : old_size;
 
     memcpy(new_ptr, old_ptr, copy_size);
     mm_free(old_ptr);
@@ -189,3 +228,4 @@ void *mm_calloc(size_t nmemb, size_t size) {
 void mm_checkheap(void) {
 
 }
+
